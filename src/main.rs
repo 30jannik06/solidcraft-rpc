@@ -21,19 +21,26 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// `--check`: print what the app sees, without touching Discord. (GUI app, so attach to the parent console.)
+/// `--check`: print what the app sees, without touching Discord. (GUI app: use the redirected
+/// stdout if there is one, otherwise attach to the parent console.)
 fn check() {
-    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
-    let Ok(mut out) = std::fs::OpenOptions::new().write(true).open("CONOUT$") else { return };
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
     config::load();
-    let _ = writeln!(out, "client id: {}", config::get().client_id());
+    let mut text = format!("config: {}\nclient id: {}\n", config::path_display(), config::get().client_id());
     match presence::find_solidcraft_title() {
         Some(t) => {
             let d = presence::parse_title(&t);
-            let _ = writeln!(out, "title: {t:?} -> name: {:?}, unsaved: {}", d.name, d.unsaved);
+            text += &format!("title: {t:?} -> name: {:?}, unsaved: {}\n", d.name, d.unsaved);
         }
-        None => {
-            let _ = writeln!(out, "SolidCraft window not found");
+        None => text += "SolidCraft window not found\n",
+    }
+    let h = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if !h.is_null() && h as isize != -1 {
+        let _ = std::io::stdout().write_all(text.as_bytes());
+    } else {
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        if let Ok(mut out) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let _ = out.write_all(text.as_bytes());
         }
     }
 }

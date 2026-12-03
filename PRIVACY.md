@@ -16,7 +16,7 @@ SolidCraft RPC is a small Windows program that shows on your Discord profile tha
 
 ## What it stores
 
-- A small settings file `%APPDATA%\solidcraft-rpc\config.ini` on your computer (your choices from the settings window and, if you use your own, a Discord application ID).
+- A small settings file `%APPDATA%\solidcraft-rpc\config.ini` on your computer (in the portable version: `config.ini` next to the executable) (your choices from the settings window and, if you use your own, a Discord application ID).
 - If you enable *Start with Windows*, one entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ## What it does not do

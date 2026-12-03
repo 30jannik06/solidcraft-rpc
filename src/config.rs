@@ -51,9 +51,19 @@ pub fn set(c: Config) {
     *CURRENT.lock().unwrap() = c;
 }
 
+/// Portable mode: a file `portable.txt` next to the exe keeps the settings next to the exe.
 fn path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        if dir.join("portable.txt").exists() {
+            return Some(dir.join("config.ini"));
+        }
+    }
     let base = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(base).join("solidcraft-rpc").join("config.ini"))
+}
+
+pub fn path_display() -> String {
+    path().map(|p| p.display().to_string()).unwrap_or_else(|| "(none)".into())
 }
 
 pub fn load() {

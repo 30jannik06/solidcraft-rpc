@@ -17,6 +17,8 @@ Install with `SolidCraftRPC-Setup-x.y.z.exe` (per-user, no admin rights) or just
 
 Settings: use the default Discord application or your own application ID, hide the file name, start with Windows. They are stored in `%APPDATA%\solidcraft-rpc\config.ini`.
 
+**Portable:** the ZIP `SolidCraftRPC-portable-x.y.z.zip` contains the exe and an empty `portable.txt`. With that file next to the exe, the settings are kept in `config.ini` in the same folder. ("Start with Windows" still writes a registry entry pointing to the exe's current path.)
+
 `solidcraft-rpc.exe --check` (from a terminal) prints what the app currently sees in the SolidCraft title, without touching Discord.
 
 ## Your own Discord application (optional)

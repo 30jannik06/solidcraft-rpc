@@ -1,6 +1,6 @@
 [package]
 name = "solidcraft-rpc"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Minimal Discord Rich Presence tray app for SolidCraft (open-source parametric CAD)"
 license = "MIT"
@@ -10,6 +10,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",

@@ -9,6 +9,7 @@
 mod config;
 mod presence;
 mod ui;
+mod updater;
 
 use std::io::Write;
 
@@ -33,6 +34,11 @@ fn check() {
             text += &format!("title: {t:?} -> name: {:?}, unsaved: {}\n", d.name, d.unsaved);
         }
         None => text += "SolidCraft window not found\n",
+    }
+    if std::env::args().any(|a| a == "--check-updates") {
+        let latest = updater::fetch_latest_tag();
+        text += &format!("latest release: {:?} (this build: v{})
+", latest, env!("CARGO_PKG_VERSION"));
     }
     let h = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
     if !h.is_null() && h as isize != -1 {
@@ -61,5 +67,6 @@ fn main() {
 
     config::load();
     let worker = std::thread::spawn(presence::run);
+    std::thread::spawn(updater::auto_run);
     ui::run(worker);
 }

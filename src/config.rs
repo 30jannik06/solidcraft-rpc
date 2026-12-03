@@ -20,11 +20,12 @@ pub struct Config {
     pub use_custom: bool,
     pub custom_id: String,
     pub show_filename: bool,
+    pub check_updates: bool,
 }
 
 impl Config {
     pub const fn new() -> Self {
-        Config { enabled: true, use_custom: false, custom_id: String::new(), show_filename: true }
+        Config { enabled: true, use_custom: false, custom_id: String::new(), show_filename: true, check_updates: true }
     }
 
     /// The Discord application ID that is actually used.
@@ -77,6 +78,7 @@ pub fn load() {
                 "use_custom" => c.use_custom = v == "1",
                 "custom_id" => c.custom_id = v.to_string(),
                 "show_filename" => c.show_filename = v != "0",
+                "check_updates" => c.check_updates = v != "0",
                 _ => {}
             }
         }
@@ -91,8 +93,8 @@ pub fn save() {
         let _ = std::fs::create_dir_all(dir);
     }
     let text = format!(
-        "enabled={}\nuse_custom={}\ncustom_id={}\nshow_filename={}\n",
-        c.enabled as u8, c.use_custom as u8, c.custom_id, c.show_filename as u8
+        "enabled={}\nuse_custom={}\ncustom_id={}\nshow_filename={}\ncheck_updates={}\n",
+        c.enabled as u8, c.use_custom as u8, c.custom_id, c.show_filename as u8, c.check_updates as u8
     );
     let _ = std::fs::write(p, text);
 }

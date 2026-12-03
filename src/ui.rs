@@ -13,22 +13,26 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{config, presence, wide};
+use crate::{config, presence, updater, wide};
 
 const WM_TRAY: u32 = WM_APP + 1;
 const ID_TOGGLE: usize = 1001;
 const ID_SETTINGS: usize = 1002;
 const ID_QUIT: usize = 1003;
+const ID_CHECK: usize = 1004;
+const ID_OPEN_UPDATE: usize = 1005;
+const WM_CHECK_DONE: u32 = WM_APP + 2;
 
 const ID_RADIO_DEFAULT: i32 = 101;
 const ID_RADIO_CUSTOM: i32 = 102;
 const ID_EDIT: i32 = 103;
 const ID_SHOW_NAME: i32 = 105;
 const ID_AUTOSTART: i32 = 106;
+const ID_UPDATES: i32 = 107;
 
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const BM_GETCHECK: u32 = 0x00F0;
@@ -137,10 +141,14 @@ unsafe fn show_menu(hwnd: HWND) {
     let cfg = config::get();
     let menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&presence::status()).as_ptr());
+    if let Some(v) = updater::available() {
+        AppendMenuW(menu, MF_STRING, ID_OPEN_UPDATE, wide(&format!("Update available: {v} (open download page)")).as_ptr());
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     let checked = if cfg.enabled { MF_CHECKED } else { 0 };
     AppendMenuW(menu, MF_STRING | checked, ID_TOGGLE, wide("Show presence").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_SETTINGS, wide("Settings\u{2026}").as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_CHECK, wide("Check for updates").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
 
@@ -150,6 +158,10 @@ unsafe fn show_menu(hwnd: HWND) {
     TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, null());
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
+}
+
+unsafe fn open_release_page() {
+    ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(updater::RELEASES_URL).as_ptr(), null(), null(), SW_SHOWNORMAL);
 }
 
 unsafe fn quit(hwnd: HWND) {
@@ -185,8 +197,37 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     presence::DIRTY.store(true, Ordering::Relaxed);
                 }
                 ID_SETTINGS => open_settings(),
+                ID_OPEN_UPDATE => open_release_page(),
+                ID_CHECK => {
+                    let h = hwnd as isize;
+                    std::thread::spawn(move || {
+                        updater::set_manual(updater::check_now());
+                        PostMessageW(h as HWND, WM_CHECK_DONE, 0, 0);
+                    });
+                }
                 ID_QUIT => quit(hwnd),
                 _ => {}
+            }
+            0
+        }
+        WM_CHECK_DONE => {
+            let title = wide("SolidCraft RPC");
+            match updater::take_manual() {
+                Some(updater::CheckResult::Available(v)) => {
+                    let text = wide(&format!("Version {v} is available (you have v{}).\n\nOpen the download page?", env!("CARGO_PKG_VERSION")));
+                    if MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONINFORMATION) == 6 {
+                        open_release_page();
+                    }
+                }
+                Some(updater::CheckResult::UpToDate) => {
+                    let text = wide(&format!("You are up to date (v{}).", env!("CARGO_PKG_VERSION")));
+                    MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+                }
+                Some(updater::CheckResult::Failed) => {
+                    let text = wide("Could not reach GitHub to check for updates.");
+                    MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING);
+                }
+                None => {}
             }
             0
         }
@@ -240,7 +281,7 @@ unsafe fn open_settings() {
         return;
     }
     let style = WS_CAPTION | WS_SYSMENU;
-    let mut rc = RECT { left: 0, top: 0, right: sc(400), bottom: sc(250) };
+    let mut rc = RECT { left: 0, top: 0, right: sc(400), bottom: sc(280) };
     AdjustWindowRectEx(&mut rc, style, 0, 0);
     let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
     let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
@@ -280,6 +321,7 @@ unsafe fn apply(hwnd: HWND) -> bool {
     c.use_custom = use_custom;
     c.custom_id = id;
     c.show_filename = checked(hwnd, ID_SHOW_NAME);
+    c.check_updates = checked(hwnd, ID_UPDATES);
     config::set(c);
     config::save();
     config::set_autostart(checked(hwnd, ID_AUTOSTART));
@@ -298,12 +340,14 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             child(hwnd, "STATIC", "Create one at discord.com/developers and upload a Rich Presence art asset named \"solidcraft\".", 0, 36, 98, 340, 34, 0);
             child(hwnd, "BUTTON", "Show the file name in my status", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 142, 368, 22, ID_SHOW_NAME);
             child(hwnd, "BUTTON", "Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 168, 368, 22, ID_AUTOSTART);
-            child(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 212, 210, 80, 26, 1);
-            child(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 300, 210, 80, 26, 2);
+            child(hwnd, "BUTTON", "Check for new versions (contacts github.com)", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 194, 368, 22, ID_UPDATES);
+            child(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 212, 240, 80, 26, 1);
+            child(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 300, 240, 80, 26, 2);
 
             set_checked(hwnd, if c.use_custom { ID_RADIO_CUSTOM } else { ID_RADIO_DEFAULT }, true);
             set_checked(hwnd, ID_SHOW_NAME, c.show_filename);
             set_checked(hwnd, ID_AUTOSTART, config::autostart_enabled());
+            set_checked(hwnd, ID_UPDATES, c.check_updates);
             EnableWindow(edit, c.use_custom as i32);
             0
         }

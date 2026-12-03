@@ -24,7 +24,7 @@ Settings: use the default Discord application or your own application ID, hide t
 
 ## Your own Discord application (optional)
 
-Create one at https://discord.com/developers/applications and upload a 1024x1024 Rich Presence art asset named `solidcraft` (e.g. `assets/discord-asset-1024.png`, or any picture you like). Enter its application ID in the settings.
+Create one at https://discord.com/developers/applications and upload a 1024x1024 Rich Presence art asset named `solidcraft-rpc-logo` (e.g. `assets/discord-asset-1024.png`, or any picture you like). Enter its application ID in the settings.
 
 ## Build
 

@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, I
 use crate::config;
 
 /// Name of the large image asset uploaded in the Discord Developer Portal.
-const LARGE_IMAGE: &str = "solidcraft";
+const LARGE_IMAGE: &str = "solidcraft-rpc-logo";
 const APP_NAME: &str = "SolidCraft";
 const POLL_MS: u64 = 5000;
 const SLICE_MS: u64 = 200;

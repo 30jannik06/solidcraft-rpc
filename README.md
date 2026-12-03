@@ -37,4 +37,4 @@ Windows only (window enumeration via `windows-sys`, Discord pipe `\\.\pipe\disco
 
 ## License
 
-MIT
+[MIT](https://github.com/30jannik06/solidcraft-rpc/blob/main/LICENSE)

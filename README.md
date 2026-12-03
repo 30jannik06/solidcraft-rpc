@@ -1,0 +1,38 @@
+# SolidCraft RPC
+
+Minimal Discord Rich Presence for [SolidCraft](https://github.com/tangency-labs/solidcraft), the open-source parametric CAD app.
+
+> Unofficial. Not affiliated with SolidCraft / tangency-labs or Discord. See [TERMS](TERMS.md) and [PRIVACY](PRIVACY.md).
+
+SolidCraft plugins run in a Wasm sandbox without network or pipe access, so Discord RPC can't be a plugin. This is a tiny tray app (Rust, ~200 KB, one runtime dependency) that reads the SolidCraft window title and talks to Discord over its local IPC pipe.
+
+Shows: `Editing <file>` · `Unsaved changes` / `Parametric 3D CAD` · elapsed time. Clears itself when SolidCraft closes or the app quits.
+
+## Use
+
+Install with `SolidCraftRPC-Setup-x.y.z.exe` (per-user, no admin rights) or just run `solidcraft-rpc.exe`. It lives in the system tray:
+
+- **Right-click**: status, *Show presence* (pause/resume), *Settings…*, *Quit*
+- **Double-click**: settings
+
+Settings: use the default Discord application or your own application ID, hide the file name, start with Windows. They are stored in `%APPDATA%\solidcraft-rpc\config.ini`.
+
+`solidcraft-rpc.exe --check` (from a terminal) prints what the app currently sees in the SolidCraft title, without touching Discord.
+
+## Your own Discord application (optional)
+
+Create one at https://discord.com/developers/applications and upload a 1024x1024 Rich Presence art asset named `solidcraft` (e.g. `assets/discord-asset-1024.png`, or any picture you like). Enter its application ID in the settings.
+
+## Build
+
+```powershell
+cargo build --release          # exe
+installer\build.ps1            # exe + installer (needs Inno Setup 6)
+python assets\make_icon.py     # regenerate icon and Discord asset
+```
+
+Windows only (window enumeration via `windows-sys`, Discord pipe `\\.\pipe\discord-ipc-N`).
+
+## License
+
+MIT

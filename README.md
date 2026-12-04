@@ -16,7 +16,14 @@ Install with `SolidCraftRPC-Setup-x.y.z.exe` (per-user, no admin rights) or just
 - **Double-click**: settings
 - **Check for updates**: asks GitHub for the latest release. It also runs automatically once a day (can be turned off in the settings) and only shows "Update available" in the menu; nothing is downloaded or installed automatically. See [PRIVACY](PRIVACY.md).
 
-Settings: use the default Discord application or your own application ID, hide the file name, start with Windows. They are stored in `%APPDATA%\solidcraft-rpc\config.ini`.
+Settings: use the default Discord application or your own application ID, hide the file name, start with Windows, check for updates.
+
+**Customize status** (button in the settings):
+- **Your own text** for both lines with placeholders `{file}` and `{state}` (`Editing {file}` / `{state}` by default)
+- **Timer**: since SolidCraft started, since this file was opened, or none
+- **Idle**: show "Idle" after a number of minutes without keyboard/mouse input (only the time since the last input is read, never what you type)
+- **Hide file names** that contain certain words (e.g. customer names); the status then reads "a design"
+- **Up to two buttons** with your own text and https link (other people can click them; Discord does not show them on your own profile) They are stored in `%APPDATA%\solidcraft-rpc\config.ini`.
 
 **Portable:** the ZIP `SolidCraftRPC-portable-x.y.z.zip` contains the exe and an empty `portable.txt`. With that file next to the exe, the settings are kept in `config.ini` in the same folder. ("Start with Windows" still writes a registry entry pointing to the exe's current path.)
 

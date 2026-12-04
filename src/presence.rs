@@ -8,13 +8,16 @@ use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsWindowVisible};
 
-use crate::config;
+use crate::config::{self, Config};
 
 /// Name of the large image asset uploaded in the Discord Developer Portal.
 const LARGE_IMAGE: &str = "solidcraft-rpc-logo";
 const APP_NAME: &str = "SolidCraft";
+const HIDDEN_NAME: &str = "a design";
 const POLL_MS: u64 = 5000;
 const SLICE_MS: u64 = 200;
 
@@ -90,6 +93,68 @@ pub fn parse_title(title: &str) -> Doc {
         name.to_string()
     };
     Doc { name, unsaved }
+}
+
+// ------------------------------------------------------------------- the view
+
+/// Everything Discord is told, minus the start time. Two equal views need no update.
+#[derive(PartialEq, Clone)]
+pub struct View {
+    pub file: String,
+    pub details: Option<String>,
+    pub state: Option<String>,
+    pub buttons: Vec<(String, String)>,
+    pub timer: bool,
+}
+
+fn limit(s: String) -> Option<String> {
+    let s: String = s.trim().chars().take(128).collect();
+    // Discord rejects texts shorter than two characters.
+    if s.chars().count() >= 2 { Some(s) } else { None }
+}
+
+pub fn render(tpl: &str, file: &str, state: &str) -> Option<String> {
+    limit(tpl.replace("{file}", file).replace("{state}", state))
+}
+
+/// True when the name contains one of the comma-separated words (case-insensitive).
+pub fn is_hidden(name: &str, words: &str) -> bool {
+    let name = name.to_lowercase();
+    words.split(',').map(|w| w.trim().to_lowercase()).any(|w| !w.is_empty() && name.contains(&w))
+}
+
+pub fn build_view(cfg: &Config, doc: &Doc, idle: bool) -> View {
+    let file = if !cfg.show_filename || is_hidden(&doc.name, &cfg.hidden_words) {
+        HIDDEN_NAME.to_string()
+    } else {
+        doc.name.clone()
+    };
+    let state_word = if idle {
+        "Idle"
+    } else if doc.unsaved {
+        "Unsaved changes"
+    } else {
+        "Parametric 3D CAD"
+    };
+    View {
+        details: render(cfg.details_template(), &file, state_word)
+            .or_else(|| render(config::DEFAULT_DETAILS, &file, state_word)),
+        state: render(cfg.state_template(), &file, state_word),
+        file,
+        buttons: cfg.buttons(),
+        timer: cfg.timer_mode != config::TIMER_OFF,
+    }
+}
+
+/// Minutes since the last keyboard or mouse input (whole system).
+fn idle_minutes_now() -> u32 {
+    unsafe {
+        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut info) == 0 {
+            return 0;
+        }
+        GetTickCount().wrapping_sub(info.dwTime) / 60_000
+    }
 }
 
 // ------------------------------------------------------------------ Discord IPC
@@ -169,16 +234,27 @@ impl Discord {
     }
 }
 
-fn activity_json(doc: &Doc, start: u64) -> String {
-    let details = format!("Editing {}", doc.name);
-    let state = if doc.unsaved { "Unsaved changes" } else { "Parametric 3D CAD" };
-    format!(
-        r#"{{"details":"{}","state":"{}","timestamps":{{"start":{}}},"assets":{{"large_image":"{}","large_text":"SolidCraft"}}}}"#,
-        json_escape(&details),
-        state,
-        start,
-        LARGE_IMAGE
-    )
+pub fn activity_json(v: &View, start: u64) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(d) = &v.details {
+        parts.push(format!(r#""details":"{}""#, json_escape(d)));
+    }
+    if let Some(s) = &v.state {
+        parts.push(format!(r#""state":"{}""#, json_escape(s)));
+    }
+    if v.timer {
+        parts.push(format!(r#""timestamps":{{"start":{start}}}"#));
+    }
+    parts.push(format!(r#""assets":{{"large_image":"{LARGE_IMAGE}","large_text":"SolidCraft"}}"#));
+    if !v.buttons.is_empty() {
+        let b: Vec<String> = v
+            .buttons
+            .iter()
+            .map(|(l, u)| format!(r#"{{"label":"{}","url":"{}"}}"#, json_escape(l), json_escape(u)))
+            .collect();
+        parts.push(format!(r#""buttons":[{}]"#, b.join(",")));
+    }
+    format!("{{{}}}", parts.join(","))
 }
 
 // ----------------------------------------------------------------------- worker
@@ -194,7 +270,7 @@ fn wait() {
 pub fn run() {
     let mut discord: Option<Discord> = None;
     let mut cur_id = String::new();
-    let mut shown: Option<Doc> = None; // what Discord currently displays
+    let mut shown: Option<View> = None; // what Discord currently displays
     let mut started: u64 = 0;
 
     loop {
@@ -216,24 +292,25 @@ pub fn run() {
 
         let found = if cfg.enabled { find_solidcraft_title() } else { None };
         let want = found.map(|t| {
-            let mut d = parse_title(&t);
-            if !cfg.show_filename {
-                d.name = "a design".to_string();
-            }
-            d
+            let idle = cfg.idle_minutes > 0 && idle_minutes_now() >= cfg.idle_minutes;
+            build_view(&cfg, &parse_title(&t), idle)
         });
 
         if want != shown {
             match &want {
-                Some(doc) => {
+                Some(view) => {
                     if discord.is_none() {
                         discord = Discord::connect(&cur_id).ok();
                     }
                     if let Some(d) = discord.as_mut() {
-                        if shown.is_none() {
-                            started = now_secs();
+                        match &shown {
+                            None => started = now_secs(),
+                            Some(old) if cfg.timer_mode == config::TIMER_SINCE_FILE && old.file != view.file => {
+                                started = now_secs()
+                            }
+                            _ => {}
                         }
-                        match d.set_activity(Some(&activity_json(doc, started))) {
+                        match d.set_activity(Some(&activity_json(view, started))) {
                             Ok(()) => shown = want.clone(),
                             Err(_) => discord = None, // Discord closed or rejected; retry
                         }
@@ -250,8 +327,8 @@ pub fn run() {
 
         set_status(&if !cfg.enabled {
             "Paused".to_string()
-        } else if let Some(doc) = &shown {
-            format!("Showing: {}", doc.name)
+        } else if let Some(v) = &shown {
+            format!("Showing: {}", v.file)
         } else if want.is_some() {
             "Waiting for Discord".to_string()
         } else {
@@ -259,5 +336,45 @@ pub fn run() {
         });
 
         wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates() {
+        assert_eq!(render("Editing {file}", "Part", "x"), Some("Editing Part".into()));
+        assert_eq!(render("{state}", "Part", "Idle"), Some("Idle".into()));
+        assert_eq!(render("", "Part", "x"), None);
+        assert_eq!(render("A", "Part", "x"), None); // too short for Discord
+        assert_eq!(render(&"y".repeat(300), "", "").map(|s| s.chars().count()), Some(128));
+    }
+
+    #[test]
+    fn hidden_words() {
+        assert!(is_hidden("Kunde-Schmidt Gehäuse", "schmidt, geheim"));
+        assert!(!is_hidden("Bracket", "schmidt, ,"));
+        assert!(!is_hidden("Bracket", ""));
+    }
+
+    #[test]
+    fn view_and_json() {
+        let mut cfg = Config::new();
+        cfg.btn1_label = "Repo".into();
+        cfg.btn1_url = "https://github.com/x/y".into();
+        cfg.hidden_words = "secret".into();
+        let doc = Doc { name: "secret part".into(), unsaved: true };
+        let v = build_view(&cfg, &doc, false);
+        assert_eq!(v.details.as_deref(), Some("Editing a design"));
+        assert_eq!(v.state.as_deref(), Some("Unsaved changes"));
+        let j = activity_json(&v, 1700000000);
+        assert!(j.contains(r#""buttons":[{"label":"Repo","url":"https://github.com/x/y"}]"#));
+        assert!(j.contains(r#""timestamps":{"start":1700000000}"#));
+        let idle = build_view(&cfg, &doc, true);
+        assert_eq!(idle.state.as_deref(), Some("Idle"));
+        cfg.timer_mode = config::TIMER_OFF;
+        assert!(!activity_json(&build_view(&cfg, &doc, false), 1).contains("timestamps"));
     }
 }

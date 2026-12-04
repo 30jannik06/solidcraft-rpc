@@ -33,6 +33,23 @@ const ID_EDIT: i32 = 103;
 const ID_SHOW_NAME: i32 = 105;
 const ID_AUTOSTART: i32 = 106;
 const ID_UPDATES: i32 = 107;
+const ID_CUSTOMIZE: i32 = 110;
+
+const ID_C_DETAILS: i32 = 201;
+const ID_C_STATE: i32 = 202;
+const ID_C_TIMER: i32 = 203;
+const ID_C_IDLE: i32 = 204;
+const ID_C_WORDS: i32 = 205;
+const ID_C_B1L: i32 = 206;
+const ID_C_B1U: i32 = 207;
+const ID_C_B2L: i32 = 208;
+const ID_C_B2U: i32 = 209;
+
+const CB_ADDSTRING: u32 = 0x0143;
+const CB_GETCURSEL: u32 = 0x0147;
+const CB_SETCURSEL: u32 = 0x014E;
+const CBS_DROPDOWNLIST: u32 = 3;
+const EM_SETCUEBANNER: u32 = 0x1501;
 
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const BM_GETCHECK: u32 = 0x00F0;
@@ -47,11 +64,13 @@ const ES_NUMBER: u32 = 0x2000;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static SETTINGS_WND: AtomicIsize = AtomicIsize::new(0);
+static CUSTOM_WND: AtomicIsize = AtomicIsize::new(0);
 static FONT: AtomicIsize = AtomicIsize::new(0);
 static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
 const MAIN_CLASS: &str = "SolidCraftRpcMain";
 const SETTINGS_CLASS: &str = "SolidCraftRpcSettings";
+const CUSTOM_CLASS: &str = "SolidCraftRpcCustom";
 
 fn dpi() -> i32 {
     unsafe { GetDpiForSystem() as i32 }
@@ -73,6 +92,7 @@ pub fn run(worker: JoinHandle<()>) {
         let icon = LoadIconW(hinst, make_int_resource(1));
         register_class(hinst, MAIN_CLASS, Some(main_proc), icon);
         register_class(hinst, SETTINGS_CLASS, Some(settings_proc), icon);
+        register_class(hinst, CUSTOM_CLASS, Some(custom_proc), icon);
 
         TASKBAR_CREATED.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
 
@@ -84,8 +104,15 @@ pub fn run(worker: JoinHandle<()>) {
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            let sw = SETTINGS_WND.load(Ordering::Relaxed);
-            if sw != 0 && IsDialogMessageW(sw as HWND, &msg) != 0 {
+            let mut handled = false;
+            for w in [&SETTINGS_WND, &CUSTOM_WND] {
+                let h = w.load(Ordering::Relaxed);
+                if h != 0 && IsDialogMessageW(h as HWND, &msg) != 0 {
+                    handled = true;
+                    break;
+                }
+            }
+            if handled {
                 continue;
             }
             TranslateMessage(&msg);
@@ -337,10 +364,11 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             child(hwnd, "BUTTON", "Use my own Discord application ID:", BS_AUTORADIOBUTTON, 16, 42, 368, 22, ID_RADIO_CUSTOM);
             let edit = child(hwnd, "EDIT", &c.custom_id, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER, 36, 68, 340, 24, ID_EDIT);
             SendMessageW(edit, EM_SETLIMITTEXT, 20, 0);
-            child(hwnd, "STATIC", "Create one at discord.com/developers and upload a Rich Presence art asset named \"solidcraft\".", 0, 36, 98, 340, 34, 0);
+            child(hwnd, "STATIC", "Create one at discord.com/developers and upload a Rich Presence art asset named \"solidcraft-rpc-logo\".", 0, 36, 98, 340, 34, 0);
             child(hwnd, "BUTTON", "Show the file name in my status", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 142, 368, 22, ID_SHOW_NAME);
             child(hwnd, "BUTTON", "Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 168, 368, 22, ID_AUTOSTART);
             child(hwnd, "BUTTON", "Check for new versions (contacts github.com)", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 194, 368, 22, ID_UPDATES);
+            child(hwnd, "BUTTON", "Customize status\u{2026}", BS_PUSHBUTTON | WS_TABSTOP, 16, 240, 150, 26, ID_CUSTOMIZE);
             child(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 212, 240, 80, 26, 1);
             child(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 300, 240, 80, 26, 2);
 
@@ -361,6 +389,7 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                         SetFocus(edit);
                     }
                 }
+                ID_CUSTOMIZE => open_customize(),
                 1 => {
                     if apply(hwnd) {
                         DestroyWindow(hwnd);
@@ -379,6 +408,139 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
         WM_DESTROY => {
             SETTINGS_WND.store(0, Ordering::Relaxed);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+// ------------------------------------------------------------ customize window
+
+unsafe fn get_text(hwnd: HWND, id: i32) -> String {
+    let mut buf = [0u16; 600];
+    let n = GetWindowTextW(GetDlgItem(hwnd, id), buf.as_mut_ptr(), buf.len() as i32);
+    String::from_utf16_lossy(&buf[..n.max(0) as usize]).trim().to_string()
+}
+
+unsafe fn limit_cue(edit: HWND, max: usize, cue: &str) {
+    SendMessageW(edit, EM_SETLIMITTEXT, max, 0);
+    if !cue.is_empty() {
+        let c = wide(cue);
+        SendMessageW(edit, EM_SETCUEBANNER, 1, c.as_ptr() as isize);
+    }
+}
+
+unsafe fn open_customize() {
+    let existing = CUSTOM_WND.load(Ordering::Relaxed);
+    if existing != 0 {
+        SetForegroundWindow(existing as HWND);
+        return;
+    }
+    let style = WS_CAPTION | WS_SYSMENU;
+    let mut rc = RECT { left: 0, top: 0, right: sc(440), bottom: sc(420) };
+    AdjustWindowRectEx(&mut rc, style, 0, 0);
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2 + sc(30);
+    let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 4;
+    let hwnd = CreateWindowExW(
+        0, wide(CUSTOM_CLASS).as_ptr(), wide("SolidCraft RPC \u{2013} Customize status").as_ptr(), style,
+        x, y, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null(),
+    );
+    CUSTOM_WND.store(hwnd as isize, Ordering::Relaxed);
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+}
+
+unsafe fn apply_custom(hwnd: HWND) -> bool {
+    let warn = |text: &str| {
+        MessageBoxW(hwnd, wide(text).as_ptr(), wide("SolidCraft RPC").as_ptr(), MB_OK | MB_ICONWARNING);
+    };
+    let (b1l, b1u) = (get_text(hwnd, ID_C_B1L), get_text(hwnd, ID_C_B1U));
+    let (b2l, b2u) = (get_text(hwnd, ID_C_B2L), get_text(hwnd, ID_C_B2U));
+    for (n, l, u) in [(1, &b1l, &b1u), (2, &b2l, &b2u)] {
+        if !config::button_pair_ok(l, u) {
+            warn(&format!("Button {n} needs a text (1\u{2013}32 characters) and a link that starts with https://"));
+            return false;
+        }
+    }
+    let sel = SendMessageW(GetDlgItem(hwnd, ID_C_TIMER), CB_GETCURSEL, 0, 0);
+    let mut c = config::get();
+    c.details_tpl = get_text(hwnd, ID_C_DETAILS);
+    c.state_tpl = get_text(hwnd, ID_C_STATE);
+    c.timer_mode = if (0..=2).contains(&sel) { sel as u8 } else { 0 };
+    c.idle_minutes = get_text(hwnd, ID_C_IDLE).parse::<u32>().unwrap_or(0).min(1440);
+    c.hidden_words = get_text(hwnd, ID_C_WORDS);
+    (c.btn1_label, c.btn1_url, c.btn2_label, c.btn2_url) = (b1l, b1u, b2l, b2u);
+    config::set(c);
+    config::save();
+    presence::DIRTY.store(true, Ordering::Relaxed);
+    true
+}
+
+unsafe extern "system" fn custom_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_CREATE => {
+            let c = config::get();
+            let edit = WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL;
+
+            child(hwnd, "STATIC", "Line 1 (details):", 0, 16, 20, 120, 20, 0);
+            let e = child(hwnd, "EDIT", &c.details_tpl, edit, 140, 16, 284, 24, ID_C_DETAILS);
+            limit_cue(e, 128, config::DEFAULT_DETAILS);
+            child(hwnd, "STATIC", "Line 2 (state):", 0, 16, 54, 120, 20, 0);
+            let e = child(hwnd, "EDIT", &c.state_tpl, edit, 140, 50, 284, 24, ID_C_STATE);
+            limit_cue(e, 128, config::DEFAULT_STATE);
+            child(hwnd, "STATIC", "Placeholders: {file} = file name, {state} = Unsaved changes / Parametric 3D CAD / Idle. Leave a line empty for the default.", 0, 16, 80, 408, 34, 0);
+
+            child(hwnd, "STATIC", "Timer:", 0, 16, 128, 120, 20, 0);
+            let combo = child(hwnd, "COMBOBOX", "", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, 140, 124, 284, 120, ID_C_TIMER);
+            for item in ["Since SolidCraft started", "Since this file was opened", "Don't show a timer"] {
+                let w = wide(item);
+                SendMessageW(combo, CB_ADDSTRING, 0, w.as_ptr() as isize);
+            }
+            SendMessageW(combo, CB_SETCURSEL, c.timer_mode as usize, 0);
+
+            child(hwnd, "STATIC", "Show \"Idle\" after (minutes, 0 = off):", 0, 16, 162, 250, 20, 0);
+            let e = child(hwnd, "EDIT", &c.idle_minutes.to_string(), edit | ES_NUMBER, 270, 158, 60, 24, ID_C_IDLE);
+            limit_cue(e, 4, "");
+
+            child(hwnd, "STATIC", "Hide the file name if it contains one of these words (comma-separated):", 0, 16, 194, 408, 34, 0);
+            let e = child(hwnd, "EDIT", &c.hidden_words, edit, 16, 230, 408, 24, ID_C_WORDS);
+            limit_cue(e, 256, "e.g. customer, secret");
+
+            child(hwnd, "STATIC", "Buttons on your profile (other people can click them, you won't see them yourself). The link must start with https://", 0, 16, 266, 408, 34, 0);
+            let e = child(hwnd, "EDIT", &c.btn1_label, edit, 16, 304, 130, 24, ID_C_B1L);
+            limit_cue(e, 32, "Button text");
+            let e = child(hwnd, "EDIT", &c.btn1_url, edit, 154, 304, 270, 24, ID_C_B1U);
+            limit_cue(e, 512, "https://\u{2026}");
+            let e = child(hwnd, "EDIT", &c.btn2_label, edit, 16, 336, 130, 24, ID_C_B2L);
+            limit_cue(e, 32, "Button text");
+            let e = child(hwnd, "EDIT", &c.btn2_url, edit, 154, 336, 270, 24, ID_C_B2U);
+            limit_cue(e, 512, "https://\u{2026}");
+
+            child(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON | WS_TABSTOP, 252, 380, 80, 26, 1);
+            child(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, 344, 380, 80, 26, 2);
+            0
+        }
+        WM_COMMAND => {
+            match (wp & 0xFFFF) as i32 {
+                1 => {
+                    if apply_custom(hwnd) {
+                        DestroyWindow(hwnd);
+                    }
+                }
+                2 => {
+                    DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            0
+        }
+        WM_CLOSE => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            CUSTOM_WND.store(0, Ordering::Relaxed);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_SolidCraft RPC, last updated 2026-12-03 (version 0.3.0)_
+_SolidCraft RPC, last updated 2026-12-04 (version 0.4.0)_
 
 SolidCraft RPC is a small Windows program that shows on your Discord profile that you are using SolidCraft.
 
@@ -12,6 +12,8 @@ SolidCraft RPC is a small Windows program that shows on your Discord profile tha
 
 - It sends the **file name** (optional, see below), the unsaved state and the time since you opened SolidCraft **only to your own local Discord client** via Discord's local IPC pipe. Discord then displays it on your profile according to your Discord privacy settings, i.e. other people (friends, server members) may see it.
 - You can turn the file name off in *Settings > Show the file name in my status*. The status then reads "Editing a design".
+- Texts and buttons you enter under *Settings > Customize status* (including links) are shown on your profile exactly as you wrote them. Do not put anything there you do not want others to see.
+- With *Idle* turned on, the app reads only the time since your last keyboard or mouse input (Windows `GetLastInputInfo`), never what you type or click.
 - You can pause the presence at any time from the tray menu (*Show presence*) or quit the program, which clears it.
 
 ## What it stores
